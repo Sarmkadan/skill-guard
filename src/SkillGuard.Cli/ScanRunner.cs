@@ -56,7 +56,20 @@ public static class ScanRunner
             discovery = new DefaultFileDiscovery();
         }
 
-        var files = discovery.Discover(path).ToList();
+        List<string> files;
+        try
+        {
+            files = discovery.Discover(path).ToList();
+        }
+        catch (GitDiscoveryException ex)
+        {
+            Console.Error.WriteLine($"skill-guard: {ex.Message}");
+            if (!string.IsNullOrWhiteSpace(ex.StandardError))
+            {
+                Console.Error.WriteLine(ex.StandardError.TrimEnd());
+            }
+            return ExitUsageError;
+        }
 
         if (files.Count == 0)
         {

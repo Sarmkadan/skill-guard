@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 
 namespace SkillGuard.Core;
@@ -6,10 +7,18 @@ namespace SkillGuard.Core;
 /// Provides file discovery based on git diff output.
 /// Scans only files that have been changed in the specified git diff range.
 /// </summary>
+/// <remarks>
+/// Any failure to enumerate changed files (git missing, not a repository, non-zero git exit,
+/// or git timing out) is reported by throwing <see cref="GitDiscoveryException"/>.
+/// </remarks>
 public sealed class GitDiffFileDiscovery : IFileDiscovery
 {
+    private static readonly TimeSpan DefaultGitTimeout = TimeSpan.FromSeconds(30);
+
     private readonly string _diffRange;
     private readonly string _basePath;
+    private readonly string _gitExecutable;
+    private readonly TimeSpan _timeout;
 
     /// <summary>
     /// Gets or sets the optional sink for verbose git diff diagnostics.
@@ -24,12 +33,21 @@ public sealed class GitDiffFileDiscovery : IFileDiscovery
     /// <exception cref="ArgumentNullException"><paramref name="diffRange"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="diffRange"/> is empty or whitespace.</exception>
     public GitDiffFileDiscovery(string diffRange, string basePath = ".")
+        : this(diffRange, basePath, "git", DefaultGitTimeout)
+    {
+    }
+
+    internal GitDiffFileDiscovery(string diffRange, string basePath, string gitExecutable, TimeSpan timeout)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(diffRange);
         ArgumentException.ThrowIfNullOrWhiteSpace(basePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(gitExecutable);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
 
         _diffRange = diffRange;
         _basePath = basePath;
+        _gitExecutable = gitExecutable;
+        _timeout = timeout;
     }
 
     /// <summary>
@@ -37,34 +55,27 @@ public sealed class GitDiffFileDiscovery : IFileDiscovery
     /// </summary>
     /// <param name="rootPath">Ignored in git diff mode; always uses the diff range.</param>
     /// <returns>An enumerable of file paths that are scannable and have been changed.</returns>
+    /// <exception cref="GitDiscoveryException">git is unavailable, the directory is not a repository,
+    /// git exits non-zero, or git does not finish within the timeout.</exception>
     public IEnumerable<string> Discover(string rootPath)
     {
-        // rootPath is ignored in git diff mode - we always use the diff range
+        // rootPath is ignored in git diff mode - we always use the diff range.
+        // Eager: failures are thrown from this call, not deferred to enumeration.
         return DiscoverGitDiffFiles();
     }
 
-    /// <summary>
-    /// Gets the list of files changed in the git diff range.
-    /// </summary>
-    /// <returns>An enumerable of file paths that have been changed.</returns>
-    private IEnumerable<string> DiscoverGitDiffFiles()
+    private List<string> DiscoverGitDiffFiles()
     {
+        var results = new List<string>();
         if (!Directory.Exists(_basePath))
         {
-            yield break;
+            return results;
         }
 
-        // Check if we're in a git repository
-        if (!IsGitRepository(_basePath))
-        {
-            yield break;
-        }
+        EnsureGitRepository();
 
-        // Get the list of changed files from git diff
         var changedFiles = GetChangedFilesFromGitDiff();
 
-        // Filter to only scannable files
-        var defaultDiscovery = new DefaultFileDiscovery();
         var scannableFileCount = 0;
         foreach (var file in changedFiles)
         {
@@ -72,34 +83,80 @@ public sealed class GitDiffFileDiscovery : IFileDiscovery
             if (File.Exists(fullPath) && SkillFileClassifier.IsScannable(fullPath))
             {
                 scannableFileCount++;
-                yield return Path.GetFullPath(fullPath);
+                results.Add(Path.GetFullPath(fullPath));
             }
         }
 
         DiagnosticSink?.Invoke($"skill-guard[git-diff]: scannable-files={scannableFileCount}");
+        return results;
     }
 
     /// <summary>
-    /// Checks if the specified directory is a git repository.
+    /// Verifies that <see cref="_basePath"/> is inside a git work tree.
+    /// Asks git rather than checking for a <c>.git</c> entry, so subdirectories and worktrees are accepted.
     /// </summary>
-    /// <param name="directoryPath">The directory path to check.</param>
-    /// <returns>True if the directory is a git repository; otherwise, false.</returns>
-    private static bool IsGitRepository(string directoryPath)
+    private void EnsureGitRepository()
     {
-        var gitDir = Path.Combine(directoryPath, ".git");
-        return Directory.Exists(gitDir);
+        var result = RunGit("rev-parse --is-inside-work-tree");
+        if (result.ExitCode != 0 || !string.Equals(result.StandardOutput.Trim(), "true", StringComparison.Ordinal))
+        {
+            throw new GitDiscoveryException(
+                $"'{_basePath}' is not inside a git work tree.",
+                result.ExitCode,
+                result.StandardError);
+        }
     }
 
     /// <summary>
     /// Executes git diff to get the list of changed files.
     /// </summary>
-    /// <returns>An enumerable of file paths that have been changed in the diff range.</returns>
-    private IEnumerable<string> GetChangedFilesFromGitDiff()
+    /// <returns>The file paths changed in the diff range, as reported by git.</returns>
+    private string[] GetChangedFilesFromGitDiff()
+    {
+        var arguments = $"diff --name-only {_diffRange}";
+        var result = RunGit(arguments);
+
+        DiagnosticSink?.Invoke($"skill-guard[git-diff]: exit-code={result.ExitCode}");
+        if (!string.IsNullOrWhiteSpace(result.StandardError))
+        {
+            DiagnosticSink?.Invoke($"skill-guard[git-diff]: stderr=\"{ToSingleLine(result.StandardError.Trim())}\"");
+        }
+
+        if (result.ExitCode != 0)
+        {
+            throw new GitDiscoveryException(
+                $"git {arguments} failed with exit code {result.ExitCode}: {result.StandardError.Trim()}",
+                result.ExitCode,
+                result.StandardError);
+        }
+
+        if (string.IsNullOrWhiteSpace(result.StandardOutput))
+        {
+            DiagnosticSink?.Invoke("skill-guard[git-diff]: changed-files=0");
+            return [];
+        }
+
+        var changedFiles = result.StandardOutput
+            .Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Trim())
+            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .ToArray();
+
+        DiagnosticSink?.Invoke($"skill-guard[git-diff]: changed-files={changedFiles.Length}");
+        return changedFiles;
+    }
+
+    /// <summary>
+    /// Runs git with the given arguments in <see cref="_basePath"/>, always disposing the process.
+    /// </summary>
+    /// <returns>The exit code and captured output when git runs to completion.</returns>
+    /// <exception cref="GitDiscoveryException">git could not be started, or it timed out (and was killed).</exception>
+    private GitResult RunGit(string arguments)
     {
         var processStart = new ProcessStartInfo
         {
-            FileName = "git",
-            Arguments = $"diff --name-only {_diffRange}",
+            FileName = _gitExecutable,
+            Arguments = arguments,
             WorkingDirectory = _basePath,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -107,71 +164,83 @@ public sealed class GitDiffFileDiscovery : IFileDiscovery
             CreateNoWindow = true
         };
 
-        DiagnosticSink?.Invoke($"skill-guard[git-diff]: command=\"git {ToSingleLine(processStart.Arguments)}\"");
+        DiagnosticSink?.Invoke($"skill-guard[git-diff]: command=\"{_gitExecutable} {ToSingleLine(arguments)}\"");
 
-        string output;
-        string error;
-        int exitCode;
-
+        Process? process;
         try
         {
-            using var process = Process.Start(processStart);
-            if (process == null)
-            {
-                yield break;
-            }
+            process = Process.Start(processStart);
+        }
+        catch (Win32Exception ex)
+        {
+            // Typically: the git executable is not installed or not on PATH.
+            throw new GitDiscoveryException(
+                $"failed to start '{_gitExecutable}': {ex.Message}",
+                exitCode: null,
+                standardError: string.Empty,
+                innerException: ex);
+        }
 
-            // Read the output asynchronously
+        if (process is null)
+        {
+            throw new GitDiscoveryException($"failed to start '{_gitExecutable}'.", exitCode: null, standardError: string.Empty);
+        }
+
+        using (process)
+        {
+            // Drain both pipes concurrently so git cannot block on a full pipe buffer.
             var outputTask = process.StandardOutput.ReadToEndAsync();
             var errorTask = process.StandardError.ReadToEndAsync();
 
+            if (!process.WaitForExit(_timeout))
+            {
+                KillProcessTree(process);
+                var partialError = TryGetResult(errorTask, TimeSpan.FromSeconds(1));
+                throw new GitDiscoveryException(
+                    $"git {arguments} did not finish within {_timeout.TotalSeconds:0.##}s and was killed.",
+                    exitCode: null,
+                    standardError: partialError);
+            }
+
+            // Parameterless WaitForExit ensures redirected output has been fully flushed to the readers.
             process.WaitForExit();
 
-            output = outputTask.Result;
-            error = errorTask.Result;
-            exitCode = process.ExitCode;
+            return new GitResult(
+                process.ExitCode,
+                outputTask.GetAwaiter().GetResult(),
+                errorTask.GetAwaiter().GetResult());
         }
-        catch (Exception ex) when (ex is FileNotFoundException or IOException)
-        {
-            // Git not available or other IO error
-            Console.Error.WriteLine($"warning: git diff failed: {ex.Message}");
-            yield break;
-        }
+    }
 
-        DiagnosticSink?.Invoke($"skill-guard[git-diff]: exit-code={exitCode}");
-        if (!string.IsNullOrWhiteSpace(error))
+    private static void KillProcessTree(Process process)
+    {
+        try
         {
-            DiagnosticSink?.Invoke($"skill-guard[git-diff]: stderr=\"{ToSingleLine(error.Trim())}\"");
-        }
-
-        if (exitCode != 0)
-        {
-            // Git command failed - log to stderr but don't throw
-            // This allows graceful degradation in CI environments
-            if (!string.IsNullOrWhiteSpace(error))
+            if (!process.HasExited)
             {
-                Console.Error.WriteLine($"warning: git diff failed: {error.Trim()}");
+                process.Kill(entireProcessTree: true);
             }
-            yield break;
+            process.WaitForExit();
         }
-
-        if (string.IsNullOrWhiteSpace(output))
+        catch (InvalidOperationException)
         {
-            DiagnosticSink?.Invoke("skill-guard[git-diff]: changed-files=0");
-            yield break;
+            // Process already exited between the timeout and the kill.
         }
-
-        // Split by newlines and filter out empty entries
-        var changedFiles = output.Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => line.Trim())
-            .Where(line => !string.IsNullOrWhiteSpace(line))
-            .ToArray();
-
-        DiagnosticSink?.Invoke($"skill-guard[git-diff]: changed-files={changedFiles.Length}");
-
-        foreach (var file in changedFiles)
+        catch (Win32Exception)
         {
-            yield return file;
+            // Could not kill; the process is disposed by the caller regardless.
+        }
+    }
+
+    private static string TryGetResult(Task<string> task, TimeSpan wait)
+    {
+        try
+        {
+            return task.Wait(wait) ? task.Result : string.Empty;
+        }
+        catch (AggregateException)
+        {
+            return string.Empty;
         }
     }
 
@@ -180,4 +249,6 @@ public sealed class GitDiffFileDiscovery : IFileDiscovery
             .Replace("\"", "\\\"", StringComparison.Ordinal)
             .Replace("\r", "\\r", StringComparison.Ordinal)
             .Replace("\n", "\\n", StringComparison.Ordinal);
+
+    private readonly record struct GitResult(int ExitCode, string StandardOutput, string StandardError);
 }
