@@ -134,6 +134,121 @@ public class GitDiffFileDiscoveryTests
         }
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Constructor_NullOrWhitespaceRepositoryPath_Throws(string? path)
+    {
+        var exception = Assert.ThrowsAny<ArgumentException>(() => new GitDiffFileDiscovery("HEAD", path!));
+
+        Assert.Equal("basePath", exception.ParamName);
+    }
+
+    [Fact]
+    public void Constructor_MissingRepositoryDirectory_ThrowsDirectoryNotFoundException()
+    {
+        var missing = Path.Combine(TempRoot, Guid.NewGuid().ToString("N"), "does-not-exist");
+
+        var exception = Assert.Throws<DirectoryNotFoundException>(() => new GitDiffFileDiscovery("HEAD", missing));
+
+        Assert.Contains(missing, exception.Message);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Constructor_NullOrWhitespaceDiffRange_Throws(string? diffRange)
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var exception = Assert.ThrowsAny<ArgumentException>(() => new GitDiffFileDiscovery(diffRange!, directory));
+
+            Assert.Equal("diffRange", exception.ParamName);
+        }
+        finally
+        {
+            DeleteDirectory(directory);
+        }
+    }
+
+    [Theory]
+    [InlineData("-x")]
+    [InlineData("--output=/tmp/pwned")]
+    [InlineData("--ext-diff")]
+    [InlineData("-HEAD")]
+    [InlineData("origin/main...-x")]
+    [InlineData("-x..HEAD")]
+    [InlineData("origin/main..--output=/tmp/pwned")]
+    [InlineData("HEAD --output=/tmp/pwned")]
+    [InlineData("HEAD\t--ext-diff")]
+    [InlineData("..HEAD")]
+    [InlineData("origin/main...")]
+    public void Constructor_RefNameInjectionAttempt_Throws(string diffRange)
+    {
+        // Each value would reach `git diff --name-only <range>` as extra options if not rejected.
+        var directory = CreateTempDirectory();
+        try
+        {
+            var exception = Assert.Throws<ArgumentException>(() => new GitDiffFileDiscovery(diffRange, directory));
+
+            Assert.Equal("diffRange", exception.ParamName);
+        }
+        finally
+        {
+            DeleteDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public void Constructor_LeadingDashRefInjection_DoesNotRunGit()
+    {
+        // Validation happens before any process is started, so a planted git that would create
+        // the --output target must never run.
+        var directory = CreateTempDirectory();
+        try
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                var marker = Path.Combine(directory, "pwned");
+                var fakeGit = Path.Combine(directory, "fake-git");
+                File.WriteAllText(fakeGit, $"#!/bin/sh\ntouch '{marker}'\n");
+                File.SetUnixFileMode(fakeGit, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+                Assert.Throws<ArgumentException>(() =>
+                    new GitDiffFileDiscovery("--output=" + marker, directory, fakeGit, GenerousTimeout));
+
+                Assert.False(File.Exists(marker));
+            }
+        }
+        finally
+        {
+            DeleteDirectory(directory);
+        }
+    }
+
+    [Theory]
+    [InlineData("HEAD")]
+    [InlineData("origin/main...HEAD")]
+    [InlineData("origin/main..HEAD")]
+    [InlineData("v1.2.3...feature/x-y")]
+    public void Constructor_ValidDiffRange_Succeeds(string diffRange)
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var discovery = new GitDiffFileDiscovery(diffRange, directory);
+
+            Assert.NotNull(discovery);
+        }
+        finally
+        {
+            DeleteDirectory(directory);
+        }
+    }
+
     private static void RunGitInit(string directory)
     {
         using var process = Process.Start(new ProcessStartInfo

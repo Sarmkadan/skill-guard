@@ -30,8 +30,10 @@ public sealed class GitDiffFileDiscovery : IFileDiscovery
     /// </summary>
     /// <param name="diffRange">The git diff range to scan (e.g., "origin/main...HEAD").</param>
     /// <param name="basePath">The base directory to run git commands from (defaults to current directory).</param>
-    /// <exception cref="ArgumentNullException"><paramref name="diffRange"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="diffRange"/> is empty or whitespace.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="diffRange"/> or <paramref name="basePath"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="diffRange"/> or <paramref name="basePath"/> is empty or whitespace,
+    /// or a ref name in <paramref name="diffRange"/> is empty, starts with '-', or contains whitespace.</exception>
+    /// <exception cref="DirectoryNotFoundException"><paramref name="basePath"/> does not exist.</exception>
     public GitDiffFileDiscovery(string diffRange, string basePath = ".")
         : this(diffRange, basePath, "git", DefaultGitTimeout)
     {
@@ -39,10 +41,15 @@ public sealed class GitDiffFileDiscovery : IFileDiscovery
 
     internal GitDiffFileDiscovery(string diffRange, string basePath, string gitExecutable, TimeSpan timeout)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(diffRange);
         ArgumentException.ThrowIfNullOrWhiteSpace(basePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(gitExecutable);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
+        ValidateDiffRange(diffRange);
+
+        if (!Directory.Exists(basePath))
+        {
+            throw new DirectoryNotFoundException($"Repository path '{basePath}' does not exist.");
+        }
 
         _diffRange = diffRange;
         _basePath = basePath;
@@ -64,14 +71,43 @@ public sealed class GitDiffFileDiscovery : IFileDiscovery
         return DiscoverGitDiffFiles();
     }
 
+    /// <summary>
+    /// Checks that <paramref name="diffRange"/> is a safe git range: a non-whitespace range whose
+    /// base and target refs are non-empty, contain no whitespace, and do not start with '-'.
+    /// The range is passed to git unquoted, so whitespace or a leading '-' would let a caller inject
+    /// extra git options (for example <c>HEAD --output=...</c>).
+    /// </summary>
+    private static void ValidateDiffRange(string diffRange)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(diffRange);
+
+        if (diffRange.Any(char.IsWhiteSpace))
+        {
+            throw new ArgumentException("Diff range must not contain whitespace.", nameof(diffRange));
+        }
+
+        var separator = diffRange.Contains("...", StringComparison.Ordinal) ? "..." : "..";
+        var refs = diffRange.Contains(separator, StringComparison.Ordinal)
+            ? diffRange.Split(separator)
+            : [diffRange];
+
+        foreach (var reference in refs)
+        {
+            if (reference.Length == 0)
+            {
+                throw new ArgumentException($"Diff range '{diffRange}' contains an empty ref name.", nameof(diffRange));
+            }
+
+            if (reference.StartsWith('-'))
+            {
+                throw new ArgumentException($"Ref name '{reference}' must not start with '-'; it would be parsed as a git option.", nameof(diffRange));
+            }
+        }
+    }
+
     private List<string> DiscoverGitDiffFiles()
     {
         var results = new List<string>();
-        if (!Directory.Exists(_basePath))
-        {
-            return results;
-        }
-
         EnsureGitRepository();
 
         var changedFiles = GetChangedFilesFromGitDiff();

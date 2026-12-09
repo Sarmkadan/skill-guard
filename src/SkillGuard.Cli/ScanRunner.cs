@@ -49,7 +49,15 @@ public static class ScanRunner
         IFileDiscovery discovery;
         if (diffRange != null)
         {
-            discovery = new GitDiffFileDiscovery(diffRange, path);
+            try
+            {
+                discovery = new GitDiffFileDiscovery(diffRange, path);
+            }
+            catch (Exception ex) when (ex is ArgumentException or DirectoryNotFoundException)
+            {
+                Console.Error.WriteLine($"skill-guard: {ex.Message}");
+                return ExitUsageError;
+            }
         }
         else
         {
