@@ -29,8 +29,9 @@ public static class ScanRunner
     /// <param name="showFixes">Includes suggested fixes in the output.</param>
     /// <param name="diffRange">Git diff range; when set, only files changed in that range are scanned.</param>
     /// <param name="credentialFilePatterns">Extra glob patterns for credential files.</param>
+    /// <param name="cancellationToken">Token that cancels report writing.</param>
     /// <returns>The process exit code.</returns>
-    public static int Run(string path, string format, string? outputPath, string failOn, string[] disabledRules, string[] allowedHosts, bool noColor, bool showFixes = false, string? diffRange = null, IReadOnlyList<string>? credentialFilePatterns = null)
+    public static async Task<int> RunAsync(string path, string format, string? outputPath, string failOn, string[] disabledRules, string[] allowedHosts, bool noColor, bool showFixes = false, string? diffRange = null, IReadOnlyList<string>? credentialFilePatterns = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentException.ThrowIfNullOrWhiteSpace(format);
@@ -82,12 +83,12 @@ public static class ScanRunner
 
         if (outputPath is null)
         {
-            reporter.Write(report, Console.Out);
+            await reporter.ReportAsync(report, Console.Out, cancellationToken);
         }
         else
         {
-            using var writer = new StreamWriter(outputPath);
-            reporter.Write(report, writer);
+            await using var writer = new StreamWriter(outputPath);
+            await reporter.ReportAsync(report, writer, cancellationToken);
             Console.WriteLine($"Report written to {outputPath}");
         }
 

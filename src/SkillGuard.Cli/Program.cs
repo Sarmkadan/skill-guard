@@ -18,7 +18,7 @@ var scanCommand = new Command("scan", "Scan skill and instruction files for secu
     pathArgument, formatOption, outputOption, failOnOption, disableOption, allowHostOption, noColorOption, fixOption, diffOption
 };
 
-scanCommand.SetHandler(context =>
+scanCommand.SetHandler(async context =>
 {
     var path = context.ParseResult.GetValueForArgument(pathArgument);
     var format = context.ParseResult.GetValueForOption(formatOption)!;
@@ -40,7 +40,7 @@ scanCommand.SetHandler(context =>
         return;
     }
 
-    context.ExitCode = ScanRunner.Run(path, format, output, failOn, disabled, allowHosts, noColor, showFixes, diffRange, options.CredentialFilePatterns);
+    context.ExitCode = await ScanRunner.RunAsync(path, format, output, failOn, disabled, allowHosts, noColor, showFixes, diffRange, options.CredentialFilePatterns);
 });
 
 var rulesCommand = new Command("rules", "List available rules");

@@ -49,6 +49,53 @@ public class ConsoleReporterTests
     }
 
     [Fact]
+    public async Task ReportAsync_MatchesSynchronousWrite()
+    {
+        // Arrange
+        var reporter = new ConsoleReporter(useColor: false);
+        var findings = new[]
+        {
+            new Finding("SG002", "Dangerous Shell", Severity.High, FindingCategory.DangerousShell,
+                "Piped remote script", SourceLocation.At("a.md", 5, 2, 6), "curl x | sh")
+        };
+        var report = new ScanReport(findings, 1, 1, TimeSpan.Zero);
+        using var syncOutput = new StringWriter();
+        using var asyncOutput = new StringWriter();
+
+        // Act
+        reporter.Write(report, syncOutput);
+        await reporter.ReportAsync(report, asyncOutput);
+
+        // Assert
+        Assert.Equal(syncOutput.ToString(), asyncOutput.ToString());
+    }
+
+    [Fact]
+    public async Task ReportAsync_NullReport_ThrowsArgumentNullException()
+    {
+        // Arrange
+        var reporter = new ConsoleReporter();
+        using var output = new StringWriter();
+
+        // Act and Assert
+        await Assert.ThrowsAsync<ArgumentNullException>(() => reporter.ReportAsync(null!, output));
+    }
+
+    [Fact]
+    public async Task ReportAsync_CanceledToken_ThrowsOperationCanceledException()
+    {
+        // Arrange
+        var reporter = new ConsoleReporter();
+        using var output = new StringWriter();
+        var report = new ScanReport(Array.Empty<Finding>(), 0, 0, TimeSpan.Zero);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        // Act and Assert
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reporter.ReportAsync(report, output, cts.Token));
+    }
+
+    [Fact]
     public void SeverityLabel_Critical_ReturnsExpectedString()
     {
         // Act

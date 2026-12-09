@@ -26,6 +26,16 @@ public interface IScanner
 public interface IReporter
 {
     void Write(ScanReport report, TextWriter output);
+
+    /// <summary>
+    /// Asynchronously writes the report. The default implementation falls back to the synchronous <see cref="Write"/>;
+    /// reporters with a true async path override it.
+    /// </summary>
+    Task ReportAsync(ScanReport report, TextWriter output, CancellationToken cancellationToken = default)
+    {
+        Write(report, output);
+        return Task.CompletedTask;
+    }
 }
 
 public interface IFileDiscovery

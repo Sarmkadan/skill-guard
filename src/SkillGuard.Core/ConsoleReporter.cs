@@ -29,33 +29,69 @@ public sealed class ConsoleReporter(bool useColor = true) : IReporter, IConsoleR
     /// </remarks>
     public void Write(ScanReport report, TextWriter output)
     {
+        ValidateArguments(report, output);
+
+        foreach (var line in RenderLines(report))
+        {
+            output.WriteLine(line);
+        }
+    }
+
+    /// <summary>
+    /// Asynchronously writes the scan report to the console in a human-readable format and flushes the writer.
+    /// </summary>
+    /// <param name="report">The scan report containing findings to report. Must not be null.</param>
+    /// <param name="output">The text writer to write the console output to. Must not be null.</param>
+    /// <param name="cancellationToken">Token that cancels the write before the next line is emitted.</param>
+    /// <returns>A task that completes once all lines have been written and the writer has been flushed.</returns>
+    /// <exception cref="ArgumentNullException">Thrown if <paramref name="report"/> or <paramref name="output"/> is null.</exception>
+    /// <exception cref="OperationCanceledException">Thrown if <paramref name="cancellationToken"/> is canceled while writing.</exception>
+    public async Task ReportAsync(ScanReport report, TextWriter output, CancellationToken cancellationToken = default)
+    {
+        ValidateArguments(report, output);
+
+        foreach (var line in RenderLines(report))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await output.WriteLineAsync(line.AsMemory(), cancellationToken).ConfigureAwait(false);
+        }
+
+        await output.FlushAsync().ConfigureAwait(false);
+    }
+
+    private static void ValidateArguments(ScanReport report, TextWriter output)
+    {
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(report.Findings);
+    }
 
-        bool hasFindings = report.Findings.Count > 0;
-
-        if (hasFindings)
+    /// <summary>
+    /// Produces the output lines for a report. Shared by the synchronous and asynchronous writers so both emit identical text.
+    /// </summary>
+    private IEnumerable<string> RenderLines(ScanReport report)
+    {
+        if (report.Findings.Count > 0)
         {
             foreach (var group in report.ByFile())
             {
-                output.WriteLine(SanitizeForTerminal(group.Key));
+                yield return SanitizeForTerminal(group.Key);
                 foreach (var finding in group)
                 {
                     var marker = SeverityLabel(finding.Severity);
                     if (_useColor) marker = Colorize(finding.Severity, marker);
-                    output.WriteLine(SanitizeForTerminal($" {finding.Location.PositionLabel} {marker} {finding.RuleId} {finding.Message}"));
+                    yield return SanitizeForTerminal($" {finding.Location.PositionLabel} {marker} {finding.RuleId} {finding.Message}");
                     if (finding.Snippet.Length > 0)
                     {
-                        output.WriteLine(SanitizeForTerminal($" > {finding.Snippet}"));
+                        yield return SanitizeForTerminal($" > {finding.Snippet}");
                     }
                 }
-                output.WriteLine();
+                yield return string.Empty;
             }
         }
 
-        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{report.FilesScanned} file(s) scanned, {report.RulesExecuted} rule(s), {report.Findings.Count} finding(s) in {report.Elapsed.TotalMilliseconds:F0} ms"));
-        output.WriteLine(SanitizeForTerminal(RiskScore.From(report).Summary()));
+        yield return string.Create(CultureInfo.InvariantCulture, $"{report.FilesScanned} file(s) scanned, {report.RulesExecuted} rule(s), {report.Findings.Count} finding(s) in {report.Elapsed.TotalMilliseconds:F0} ms");
+        yield return SanitizeForTerminal(RiskScore.From(report).Summary());
     }
 
     /// <summary>
