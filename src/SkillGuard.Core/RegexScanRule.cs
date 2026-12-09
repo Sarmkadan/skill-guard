@@ -105,13 +105,14 @@ public abstract class RegexScanRule : IScanRule
     private IReadOnlyList<BoundedPattern> BoundedPatterns =>
         _boundedPatterns ??= [.. Patterns.Select(p => new BoundedPattern(p, new Regex(p.Pattern.ToString(), p.Pattern.Options, MatchTimeout)))];
 
-    public virtual IEnumerable<Finding> Scan(ScanTarget target)
+    public virtual IEnumerable<Finding> Scan(ScanTarget target, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return ScanCore(target);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ScanCore(target, cancellationToken);
     }
 
-    protected virtual IEnumerable<Finding> ScanCore(ScanTarget target)
+    protected virtual IEnumerable<Finding> ScanCore(ScanTarget target, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (!AppliesTo(target)) yield break;
@@ -119,6 +120,9 @@ public abstract class RegexScanRule : IScanRule
         var timedOut = new bool[bounded.Count];
         for (var i = 0; i < target.Lines.Length; i++)
         {
+            // Checked per line so a large file can be abandoned between lines. A single line is bounded by MatchTimeout,
+            // because Regex matching itself does not observe cancellation.
+            cancellationToken.ThrowIfCancellationRequested();
             var line = target.Lines[i];
             for (var p = 0; p < bounded.Count; p++)
             {

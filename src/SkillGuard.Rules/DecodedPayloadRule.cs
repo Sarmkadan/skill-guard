@@ -20,14 +20,15 @@ public sealed class DecodedPayloadRule : IScanRule
     private const int MaxDecodedSize = 1024 * 1024; // 1MB max decoded size
     private const int MinEncodedLength = 40; // Minimum length to consider for decoding
 
-    public IEnumerable<Finding> Scan(ScanTarget target)
+    public IEnumerable<Finding> Scan(ScanTarget target, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        
-        return ScanCore(target);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return ScanCore(target, cancellationToken);
     }
 
-    private IEnumerable<Finding> ScanCore(ScanTarget target)
+    private IEnumerable<Finding> ScanCore(ScanTarget target, CancellationToken cancellationToken)
     {
         if (target.Kind == SkillFileKind.Other)
         {
@@ -35,14 +36,16 @@ public sealed class DecodedPayloadRule : IScanRule
         }
 
         var content = target.Content;
-        
+
         // Find all base64 and hex encoded blobs in the content
         var base64Matches = FindBase64Blobs(content, target.FilePath);
         var hexMatches = FindHexBlobs(content, target.FilePath);
-        
+
         // Process each encoded blob
         foreach (var match in base64Matches.Concat<EncodedBlobMatch>(hexMatches))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             // Try to decode the blob
             string decoded = string.Empty;
             bool decodeFailed = false;

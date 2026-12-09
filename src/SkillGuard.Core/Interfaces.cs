@@ -7,7 +7,11 @@ public interface IScanRule : IEquatable<IScanRule>
     string Description { get; }
     Severity DefaultSeverity { get; }
     FindingCategory Category { get; }
-    IEnumerable<Finding> Scan(ScanTarget target);
+    /// <summary>
+    /// Scans a single target. Implementations check <paramref name="cancellationToken"/> between lines
+    /// (or other work units) and throw <see cref="OperationCanceledException"/> once it is signalled.
+    /// </summary>
+    IEnumerable<Finding> Scan(ScanTarget target, CancellationToken cancellationToken = default);
 
     bool IEquatable<IScanRule>.Equals(IScanRule? other) =>
         other is not null &&

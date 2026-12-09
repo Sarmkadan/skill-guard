@@ -41,11 +41,11 @@ public sealed class PromptInjectionRule : RegexScanRule, IEquatable<PromptInject
         return true; // Always scan all files
     }
 
-    protected override IEnumerable<Finding> ScanCore(ScanTarget target)
+    protected override IEnumerable<Finding> ScanCore(ScanTarget target, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(target);
 
-        foreach (var finding in base.ScanCore(target))
+        foreach (var finding in base.ScanCore(target, cancellationToken))
         {
             // Adjust severity based on context (e.g., quoted/example contexts should be downgraded)
             var contextAdjustedSeverity = AdjustSeverityForContext(target, finding, finding.Severity);

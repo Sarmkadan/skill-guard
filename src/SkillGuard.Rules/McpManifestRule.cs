@@ -46,9 +46,10 @@ public sealed class McpManifestRule : IScanRule
         "ACCESS", "API_KEY", "CLIENT_ID", "CLIENT_SECRET"
     };
 
-    public IEnumerable<Finding> Scan(ScanTarget target)
+    public IEnumerable<Finding> Scan(ScanTarget target, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
+        cancellationToken.ThrowIfCancellationRequested();
 
         // Only apply to MCP manifests
         if (target.Kind != SkillFileKind.McpManifest)

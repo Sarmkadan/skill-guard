@@ -15,17 +15,19 @@ public sealed class UnreviewedPayloadRule : IScanRule, IEquatable<UnreviewedPayl
     private static readonly Regex ArchiveExecution = new(@"(unzip|tar\s+-?x[a-z]*|7z\s+x|Expand-Archive)[^\n]*&&[^\n]*\./", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex RemoteBinaryFetch = new(@"(curl|wget)[^\n]*\.(exe|dll|so|bin|jar)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    public IEnumerable<Finding> Scan(ScanTarget target)
+    public IEnumerable<Finding> Scan(ScanTarget target, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return ScanCore(target);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ScanCore(target, cancellationToken);
     }
 
-    private IEnumerable<Finding> ScanCore(ScanTarget target)
+    private IEnumerable<Finding> ScanCore(ScanTarget target, CancellationToken cancellationToken)
     {
         if (target.Kind == SkillFileKind.Other) yield break;
         for (var i = 0; i < target.Lines.Length; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var line = target.Lines[i];
             var snippet = line.Trim().Length > 200 ? line.Trim()[..200] : line.Trim();
             var remoteFetch = RemoteBinaryFetch.Match(line);

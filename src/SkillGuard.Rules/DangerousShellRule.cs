@@ -33,10 +33,11 @@ public sealed class DangerousShellRule : RegexScanRule, ISuggestsFix
             "Privileged modification of system directories", Severity.Medium)
     ];
 
-    public override IEnumerable<Finding> Scan(ScanTarget target)
+    public override IEnumerable<Finding> Scan(ScanTarget target, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return ScanCore(target);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ScanCore(target, cancellationToken);
     }
 
     /// <summary>

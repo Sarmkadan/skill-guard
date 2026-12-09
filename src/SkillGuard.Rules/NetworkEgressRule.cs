@@ -26,16 +26,18 @@ public sealed class NetworkEgressRule : IScanRule, INetworkEgressRule, IEquatabl
         AllowedHosts = hosts;
     }
 
-    public IEnumerable<Finding> Scan(ScanTarget target)
+    public IEnumerable<Finding> Scan(ScanTarget target, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return ScanCore(target);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ScanCore(target, cancellationToken);
     }
 
-    private IEnumerable<Finding> ScanCore(ScanTarget target)
+    private IEnumerable<Finding> ScanCore(ScanTarget target, CancellationToken cancellationToken)
     {
         for (var i = 0; i < target.Lines.Length; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var line = target.Lines[i];
             foreach (Match match in UrlPattern.Matches(line))
             {
