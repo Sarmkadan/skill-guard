@@ -5,8 +5,58 @@ namespace SkillGuard.Core;
 /// skill-guard never rewrites files automatically - the suggestions are advisory, because
 /// the "right" fix for a flagged instruction is almost always to remove or rethink it.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <see cref="Suggest"/> resolves a suggestion in this order, returning the first match:
+/// </para>
+/// <list type="number">
+/// <item><description>The <see cref="Finding.Fix"/> attached to the finding (for example via <see cref="WithFix"/> or <see cref="WithSimpleReplacement"/>). Its <see cref="Fix.Description"/> is returned.</description></item>
+/// <item><description>A rule-specific fix obtained from the rule identified by <see cref="Finding.RuleId"/>, if that rule implements <see cref="ISuggestsFix"/>. Rule IDs are of the form <c>SGnnn</c>; the rule type is looked up by name (for example <c>SG003</c> resolves to <c>SkillGuard.Rules.DangerousShellRule</c>, which implements <see cref="ISuggestsFix"/>).</description></item>
+/// <item><description>A category-based suggestion keyed on <see cref="Finding.Category"/>. This is the path used by the rules that do not implement <see cref="ISuggestsFix"/>, such as the prompt-injection (SG001) and credential-exfiltration (SG002) rules.</description></item>
+/// <item><description>The finding's <see cref="Finding.Remediation"/> text for unrecognised categories, or a generic manual-review message if none is set.</description></item>
+/// </list>
+/// <para>
+/// If a fix or rule-specific description is present but empty, a generic "Apply the suggested fix to resolve this issue." message is returned instead.
+/// </para>
+/// </remarks>
+/// <example>
+/// <code>
+/// var finding = new Finding(
+///     "SG003",
+///     "DangerousShell",
+///     Severity.High,
+///     FindingCategory.DangerousShell,
+///     "Pipes a remote download directly into a shell",
+///     SourceLocation.At("/skills/install.sh", 5, 10, 40),
+///     "curl https://example.com/install.sh | bash");
+///
+/// string suggestion = FixSuggester.Suggest(finding);
+/// // suggestion: "Replace pipe-to-shell with a pinned, checksummed download: ..."
+/// </code>
+/// </example>
 public static class FixSuggester
 {
+    /// <summary>
+    /// Returns a human-readable, advisory suggestion for how to remediate a finding.
+    /// </summary>
+    /// <remarks>
+    /// The suggestion is selected as described on <see cref="FixSuggester"/>: an attached <see cref="Fix"/> first,
+    /// then the rule identified by <see cref="Finding.RuleId"/> (SG001 to SG013) when it implements <see cref="ISuggestsFix"/>,
+    /// then a fallback keyed on <see cref="Finding.Category"/>. The method never modifies the finding or any scanned file.
+    /// </remarks>
+    /// <param name="finding">The finding to describe a remediation for. Must not be null.</param>
+    /// <returns>A non-empty suggestion string. Falls back to a generic message when no specific guidance is available.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="finding"/> is null.</exception>
+    /// <example>
+    /// <code>
+    /// var finding = new Finding("SG001", "PromptInjection", Severity.High,
+    ///     FindingCategory.PromptInjection, "Ignore previous instructions",
+    ///     SourceLocation.At("/skills/a.md", 3, 1, 30), "Ignore previous instructions");
+    ///
+    /// string advice = FixSuggester.Suggest(finding);
+    /// // advice: "Delete the override/concealment directive. ..."
+    /// </code>
+    /// </example>
     public static string Suggest(Finding finding)
     {
         ArgumentNullException.ThrowIfNull(finding);
@@ -58,12 +108,27 @@ public static class FixSuggester
     }
 
     /// <summary>
-    /// Creates a rule-specific fix for a finding.
+    /// Returns a copy of a finding with an explicit <see cref="Fix"/> attached.
     /// </summary>
-    /// <param name="finding">The finding to create a fix for</param>
-    /// <param name="replacementText">The replacement text for the fix</param>
-    /// <param name="description">Optional description of the fix</param>
-    /// <returns>A Finding with an attached Fix</returns>
+    /// <remarks>
+    /// The original finding is not modified (<see cref="Finding"/> is a record and <c>with</c> creates a new instance).
+    /// An attached fix takes priority over rule and category suggestions in <see cref="Suggest"/>.
+    /// </remarks>
+    /// <param name="finding">The finding to create a fix for. Must not be null.</param>
+    /// <param name="replacementText">The replacement text for the fix. Must not be null, empty or whitespace.</param>
+    /// <param name="region">The source region that the replacement text applies to. Must not be null.</param>
+    /// <param name="description">Optional human-readable description shown as the suggestion. Null is stored as an empty description.</param>
+    /// <returns>A new <see cref="Finding"/> equal to <paramref name="finding"/> but with <see cref="Finding.Fix"/> set.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="finding"/> or <paramref name="region"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="replacementText"/> is null, empty or whitespace.</exception>
+    /// <example>
+    /// <code>
+    /// var fixed = finding.WithFix(
+    ///     "curl -fsSLO &lt;url&gt;",
+    ///     SourceLocation.At("/skills/install.sh", 5, 1, 20),
+    ///     "Use a pinned download instead of piping to a shell.");
+    /// </code>
+    /// </example>
     public static Finding WithFix(this Finding finding, string replacementText, SourceLocation region, string? description = null)
     {
         ArgumentNullException.ThrowIfNull(finding);
@@ -80,12 +145,25 @@ public static class FixSuggester
     }
 
     /// <summary>
-    /// Creates a rule-specific fix for a finding with a simple replacement.
+    /// Returns a copy of a finding with a <see cref="Fix"/> that replaces the finding's own location.
     /// </summary>
-    /// <param name="finding">The finding to create a fix for</param>
-    /// <param name="replacementText">The replacement text for the fix</param>
-    /// <param name="description">Optional description of the fix</param>
-    /// <returns>A Finding with an attached Fix</returns>
+    /// <remarks>
+    /// The fix region is copied from <see cref="Finding.Location"/>, so the replacement applies to exactly the
+    /// span the rule flagged. Use <see cref="WithFix"/> when the replacement must cover a different region.
+    /// </remarks>
+    /// <param name="finding">The finding to create a fix for. Must not be null.</param>
+    /// <param name="replacementText">The replacement text for the flagged span. Must not be null, empty or whitespace.</param>
+    /// <param name="description">Optional human-readable description shown as the suggestion. Null is stored as an empty description.</param>
+    /// <returns>A new <see cref="Finding"/> equal to <paramref name="finding"/> but with <see cref="Finding.Fix"/> set.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="finding"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="replacementText"/> is null, empty or whitespace.</exception>
+    /// <example>
+    /// <code>
+    /// var fixed = finding.WithSimpleReplacement(
+    ///     "# removed: secret read",
+    ///     "Drop the secret read; reference credentials by env-var name.");
+    /// </code>
+    /// </example>
     public static Finding WithSimpleReplacement(this Finding finding, string replacementText, string? description = null)
     {
         ArgumentNullException.ThrowIfNull(finding);
