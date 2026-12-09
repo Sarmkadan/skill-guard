@@ -16,7 +16,8 @@ public class FixSuggesterTests
         Finding? nullFinding = null;
 
         // Act & Assert
-        Assert.Throws<ArgumentNullException>(() => FixSuggester.Suggest(nullFinding!));
+        var ex = Assert.Throws<ArgumentNullException>(() => FixSuggester.Suggest(nullFinding!));
+        Assert.Equal("finding", ex.ParamName);
     }
 
     [Theory]
@@ -299,5 +300,91 @@ public class FixSuggesterTests
         // Assert - Should fall back to category-based suggestion
         Assert.False(string.IsNullOrWhiteSpace(suggestion));
         Assert.Contains("override/concealment directive", suggestion, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Finding CreateFinding() =>
+        new(
+            "SG001",
+            "PromptInjection",
+            Severity.High,
+            FindingCategory.PromptInjection,
+            "Test finding message",
+            SourceLocation.At("/test/file.txt", 1, 1, 10),
+            "test snippet");
+
+    [Fact]
+    public void WithFix_ThrowsArgumentNullException_WhenFindingIsNull()
+    {
+        Finding? nullFinding = null;
+
+        var ex = Assert.Throws<ArgumentNullException>(() =>
+            nullFinding!.WithFix("safe code", SourceLocation.At("/test/file.txt", 1, 1, 4)));
+        Assert.Equal("finding", ex.ParamName);
+    }
+
+    [Fact]
+    public void WithFix_ThrowsArgumentNullException_WhenReplacementTextIsNull()
+    {
+        var finding = CreateFinding();
+
+        var ex = Assert.Throws<ArgumentNullException>(() =>
+            finding.WithFix(null!, SourceLocation.At("/test/file.txt", 1, 1, 4)));
+        Assert.Equal("replacementText", ex.ParamName);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t\n")]
+    public void WithFix_ThrowsArgumentException_WhenReplacementTextIsWhitespace(string replacementText)
+    {
+        var finding = CreateFinding();
+
+        var ex = Assert.Throws<ArgumentException>(() =>
+            finding.WithFix(replacementText, SourceLocation.At("/test/file.txt", 1, 1, 4)));
+        Assert.Equal("replacementText", ex.ParamName);
+    }
+
+    [Fact]
+    public void WithFix_ThrowsArgumentNullException_WhenRegionIsNull()
+    {
+        var finding = CreateFinding();
+
+        var ex = Assert.Throws<ArgumentNullException>(() =>
+            finding.WithFix("safe code", null!));
+        Assert.Equal("region", ex.ParamName);
+    }
+
+    [Fact]
+    public void WithSimpleReplacement_ThrowsArgumentNullException_WhenFindingIsNull()
+    {
+        Finding? nullFinding = null;
+
+        var ex = Assert.Throws<ArgumentNullException>(() =>
+            nullFinding!.WithSimpleReplacement("safe code"));
+        Assert.Equal("finding", ex.ParamName);
+    }
+
+    [Fact]
+    public void WithSimpleReplacement_ThrowsArgumentNullException_WhenReplacementTextIsNull()
+    {
+        var finding = CreateFinding();
+
+        var ex = Assert.Throws<ArgumentNullException>(() =>
+            finding.WithSimpleReplacement(null!));
+        Assert.Equal("replacementText", ex.ParamName);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t\n")]
+    public void WithSimpleReplacement_ThrowsArgumentException_WhenReplacementTextIsWhitespace(string replacementText)
+    {
+        var finding = CreateFinding();
+
+        var ex = Assert.Throws<ArgumentException>(() =>
+            finding.WithSimpleReplacement(replacementText));
+        Assert.Equal("replacementText", ex.ParamName);
     }
 }
