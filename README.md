@@ -245,6 +245,18 @@ public class UsageExample
 
 `--format sarif` writes SARIF 2.1.0; hand it to `github/codeql-action/upload-sarif` and findings show up in GitHub code scanning, annotated on the pull request that introduced them.
 
+## Benchmarks
+
+`benchmarks/SkillGuard.Benchmarks` holds [BenchmarkDotNet](https://benchmarkdotnet.org) benchmarks for `CredentialExfiltrationRule` (SG002). Each case runs over generated files of 100, 1,000 and 10,000 lines: prose with no secrets, files full of AWS, GitHub and OpenAI style tokens, and files of base64 blobs. The benchmarks report time and allocations (`[MemoryDiagnoser]`).
+
+The benchmark project is not part of `SkillGuard.slnx`, so CI does not run it. Run it from the repo root in Release configuration:
+
+```
+dotnet run -c Release --project benchmarks/SkillGuard.Benchmarks -- --filter "*CredentialExfiltrationRuleBenchmarks*"
+```
+
+Use `--job short` for a quick smoke run; the default job gives more reliable numbers. Results are written to `BenchmarkDotNet.Artifacts/` (git-ignored). Run `-- --list flat` to see all benchmarks.
+
 ## Requirements and license
 
 .NET 10 SDK. MIT licensed, Copyright (c) 2026 Vladyslav Zaiets.
