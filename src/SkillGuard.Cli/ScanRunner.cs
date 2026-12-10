@@ -44,6 +44,17 @@ public static class ScanRunner
             return ExitUsageError;
         }
 
+        Severity? threshold;
+        try
+        {
+            threshold = ParseThreshold(failOn);
+        }
+        catch (ArgumentException ex)
+        {
+            Console.Error.WriteLine($"skill-guard: {ex.Message}");
+            return ExitUsageError;
+        }
+
         var rules = RuleCatalog.Filter(RuleCatalog.CreateDefaultRules(allowedHosts, credentialFilePatterns), disabledRules);
 
         IFileDiscovery discovery;
@@ -115,7 +126,6 @@ public static class ScanRunner
 
         if (showFixes && report.HasFindings) WriteFixes(report, rules, Console.Out);
 
-        var threshold = ParseThreshold(failOn);
         return threshold is { } value && report.CountAtOrAbove(value) > 0 ? ExitFailure : ExitSuccess;
     }
 

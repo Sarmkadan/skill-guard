@@ -6,6 +6,7 @@ using SkillGuard.Core;
 
 namespace SkillGuard.Tests;
 
+[Collection("Console redirection")]
 public class ConsoleReporterBuilderTests
 {
     private static Finding MakeFinding(string ruleId, Severity severity, string file, string? remediation = null) =>

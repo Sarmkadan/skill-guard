@@ -9,6 +9,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\SkillGuard.Cli\SkillGuard.Cli.csproj" />
     <ProjectReference Include="..\..\src\SkillGuard.Core\SkillGuard.Core.csproj" />
     <ProjectReference Include="..\..\src\SkillGuard.Rules\SkillGuard.Rules.csproj" />
   </ItemGroup>
