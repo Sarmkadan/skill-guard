@@ -49,6 +49,10 @@ public sealed class DefaultFileDiscovery : IFileDiscovery
 		var canonicalRootPath = TryGetCanonicalRoot(rootPath, out var root)
 			? root
 			: Path.GetFullPath(rootPath);
+		// Files under a symlinked root keep the link path, so accept targets inside either form of the root.
+		var resolvedRootPath = TryResolveFinalPath(rootPath, out var finalRoot)
+			? finalRoot
+			: canonicalRootPath;
 
 		var options = new EnumerationOptions
 		{
@@ -65,21 +69,26 @@ public sealed class DefaultFileDiscovery : IFileDiscovery
 
 		foreach (var file in Directory.EnumerateFiles(rootPath, "*", options))
 		{
-			if (!TryGetCanonicalRoot(file, out var canonicalFilePath))
+			// Resolve symlink targets so the boundary check sees where the content actually lives
+			if (!TryResolveFinalPath(file, out var resolvedFilePath) ||
+				!TryGetCanonicalRoot(resolvedFilePath, out var canonicalFilePath))
 			{
-				// Failed to get canonical path, skip this file
+				// Failed to resolve or canonicalize this file, skip it
 				continue;
 			}
 
 			// Security validation: ensure resolved path stays within root boundary
-			if (!IsPathWithinRoot(canonicalFilePath, canonicalRootPath))
+			if (!IsPathWithinRoot(canonicalFilePath, canonicalRootPath) &&
+				!IsPathWithinRoot(canonicalFilePath, resolvedRootPath))
 			{
 				// Skip files that escape the root directory
 				continue;
 			}
 
-			var normalized = file.Replace('\\', '/');
-			if (SkippedDirectories.Any(d => normalized.Contains($"/{d}/"))) continue;
+			// Check skipped directories only below the root, so an ancestor named e.g. "bin" does not hide everything
+			var relativeDir = Path.GetDirectoryName(Path.GetRelativePath(rootPath, file)) ?? string.Empty;
+			var normalizedDir = $"/{relativeDir.Replace('\\', '/')}/";
+			if (SkippedDirectories.Any(d => normalizedDir.Contains($"/{d}/"))) continue;
 			if (SkillFileClassifier.IsScannable(file)) yield return file;
 		}
 	}
@@ -116,6 +125,28 @@ public sealed class DefaultFileDiscovery : IFileDiscovery
 		}
 
 		return false;
+	}
+
+	/// <summary>
+	/// Resolves a path to its final symlink target, or to its absolute path when it is not a link.
+	/// </summary>
+	/// <param name="path">The file or directory path to resolve.</param>
+	/// <param name="resolvedPath">Output parameter receiving the resolved absolute path if successful.</param>
+	/// <returns>True if resolution succeeded; false if the link chain could not be read.</returns>
+	private static bool TryResolveFinalPath(string path, out string resolvedPath)
+	{
+		resolvedPath = null!;
+		try
+		{
+			FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+			var target = info.ResolveLinkTarget(returnFinalTarget: true);
+			resolvedPath = target?.FullName ?? Path.GetFullPath(path);
+			return true;
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+		{
+			return false;
+		}
 	}
 
 	/// <summary>
