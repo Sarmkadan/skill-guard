@@ -102,6 +102,118 @@ public class RuleEngineTests : IRuleEngineTests, IEquatable<RuleEngineTests>
     }
 
     /// <summary>
+    /// Verifies that a target whose file cannot be read is reported as a finding and the other targets are still scanned.
+    /// </summary>
+    [Fact]
+    public void Scan_UnreadableTarget_ReportsFindingAndContinues()
+    {
+        var missingPath = Path.Combine(Path.GetTempPath(), $"skill-guard-missing-{Guid.NewGuid():N}.md");
+        var engine = new RuleEngine(RuleCatalog.CreateDefaultRules());
+        var targets = new[]
+        {
+            ScanTarget.Load(missingPath, 1024),
+            Targets.Skill(RuleEngineTestsConstants.CurlPipeBashSnippet)
+        };
+
+        var report = engine.Scan(targets);
+
+        var loadFinding = Assert.Single(report.Findings, f => f.Category == FindingCategory.ScanError);
+        Assert.Equal(Severity.Low, loadFinding.Severity);
+        Assert.Equal(missingPath, loadFinding.Location.FilePath);
+        Assert.Contains(missingPath, loadFinding.Message);
+        Assert.Equal(2, report.FilesScanned);
+        Assert.Contains(report.Findings, f => f.Category == FindingCategory.DangerousShell);
+    }
+
+    /// <summary>
+    /// Verifies that a rule which throws is reported as a finding naming the file and rule, and the other rules still run.
+    /// </summary>
+    [Fact]
+    public void Scan_ThrowingRule_ReportsFindingAndRunsOtherRules()
+    {
+        var engine = new RuleEngine([new ThrowingRule(), .. RuleCatalog.CreateDefaultRules()]);
+
+        var report = engine.Scan([Targets.Skill(RuleEngineTestsConstants.CurlPipeBashSnippet)]);
+
+        var ruleFailure = Assert.Single(report.Findings, f => f.Category == FindingCategory.ScanError);
+        Assert.Equal(Severity.Low, ruleFailure.Severity);
+        Assert.Contains(ThrowingRule.RuleId, ruleFailure.Message);
+        Assert.Contains(Targets.SkillPath, ruleFailure.Message);
+        Assert.Contains(report.Findings, f => f.Category == FindingCategory.DangerousShell);
+    }
+
+    /// <summary>
+    /// Verifies that cancellation is not swallowed by the per-rule error isolation.
+    /// </summary>
+    [Fact]
+    public void Scan_CancellationFromRule_IsNotReportedAsFinding()
+    {
+        var engine = new RuleEngine([new CancelingRule()]);
+
+        Assert.Throws<OperationCanceledException>(() => engine.Scan([Targets.Skill(Targets.CleanSkill)]));
+    }
+
+    /// <summary>
+    /// Verifies that a file larger than the size limit is not read, is reported as a Note, and is not run through the rules.
+    /// </summary>
+    [Fact]
+    public void Scan_OversizeFile_IsSkippedWithNoteAndNotRead()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"skill-guard-oversize-{Guid.NewGuid():N}.md");
+        try
+        {
+            File.WriteAllText(path, RuleEngineTestsConstants.CurlPipeBashSnippet);
+            const long limit = 16;
+
+            var target = ScanTarget.Load(path, limit);
+            var report = new RuleEngine(RuleCatalog.CreateDefaultRules()).Scan([target]);
+
+            Assert.Equal(string.Empty, target.Content);
+            var finding = Assert.Single(report.Findings);
+            Assert.Equal(Severity.Note, finding.Severity);
+            Assert.Equal(FindingCategory.ScanError, finding.Category);
+            Assert.Contains(path, finding.Message);
+            Assert.Contains($"{limit} byte limit", finding.Message);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// Rule that always throws, to exercise the per-rule error isolation.
+    /// </summary>
+    private sealed class ThrowingRule : IScanRule
+    {
+        public const string RuleId = "SG999";
+
+        public string Id => RuleId;
+        public string Name => "Throwing";
+        public string Description => "Always throws.";
+        public Severity DefaultSeverity => Severity.Low;
+        public FindingCategory Category => FindingCategory.DangerousShell;
+
+        public IEnumerable<Finding> Scan(ScanTarget target, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("boom");
+    }
+
+    /// <summary>
+    /// Rule that throws <see cref="OperationCanceledException"/>, to verify cancellation propagates.
+    /// </summary>
+    private sealed class CancelingRule : IScanRule
+    {
+        public string Id => "SG998";
+        public string Name => "Canceling";
+        public string Description => "Always cancels.";
+        public Severity DefaultSeverity => Severity.Low;
+        public FindingCategory Category => FindingCategory.DangerousShell;
+
+        public IEnumerable<Finding> Scan(ScanTarget target, CancellationToken cancellationToken = default) =>
+            throw new OperationCanceledException();
+    }
+
+    /// <summary>
     /// Determines equality based on the type.
     /// </summary>
     /// <param name="other">The other object to compare.</param>

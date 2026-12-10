@@ -21,7 +21,8 @@ public enum FindingCategory
     IndirectInjection,
     PrivilegeEscalation,
     SandboxEscape,
-    McpMisconfiguration
+    McpMisconfiguration,
+    ScanError
 }
 
 /// <summary>
@@ -156,13 +157,66 @@ public sealed record Fix(
     public string Description { get; init; } = string.Empty;
 }
 
+/// <summary>
+/// Describes why a file could not be scanned. Set on a <see cref="ScanTarget"/> by <see cref="ScanTarget.Load"/>.
+/// </summary>
+/// <param name="Severity">The severity of the finding that reports the failure. <see cref="Severity.Note"/> for files skipped by policy, <see cref="Severity.Low"/> for read errors.</param>
+/// <param name="Message">A message that names the file and the reason it was not scanned.</param>
+public sealed record ScanTargetLoadFailure(Severity Severity, string Message);
+
 public sealed record ScanTarget(string FilePath, string Content, SkillFileKind Kind)
 {
     public string[] Lines { get; } = [.. Content.Split('\n').Select(static line => line.EndsWith('\r') ? line[..^1] : line)];
+
+    /// <summary>
+    /// Gets the reason this file was not read, or <c>null</c> when <see cref="Content"/> holds the file text.
+    /// When set, <see cref="Content"/> is empty and the rules are not run against this target.
+    /// </summary>
+    public ScanTargetLoadFailure? LoadFailure { get; init; }
+
     public static ScanTarget FromFile(string filePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         return new(filePath, File.ReadAllText(filePath), SkillFileClassifier.Classify(filePath));
+    }
+
+    /// <summary>
+    /// Loads a file for scanning without throwing for I/O problems, so one bad file cannot abort a scan.
+    /// </summary>
+    /// <param name="filePath">The path of the file to load.</param>
+    /// <param name="maxFileSizeBytes">Files longer than this many bytes are not read. Must be greater than zero.</param>
+    /// <returns>
+    /// A target whose <see cref="Content"/> holds the file text, or a target with <see cref="LoadFailure"/> set when the
+    /// file is larger than <paramref name="maxFileSizeBytes"/>, is missing, or cannot be read.
+    /// </returns>
+    /// <exception cref="ArgumentException">Thrown if <paramref name="filePath"/> is null, empty or white space.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown if <paramref name="maxFileSizeBytes"/> is zero or negative.</exception>
+    public static ScanTarget Load(string filePath, long maxFileSizeBytes)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxFileSizeBytes);
+        var kind = SkillFileClassifier.Classify(filePath);
+
+        try
+        {
+            var length = new FileInfo(filePath).Length;
+            if (length > maxFileSizeBytes)
+            {
+                return new(filePath, string.Empty, kind)
+                {
+                    LoadFailure = new(Severity.Note, $"Skipped '{filePath}': {length} bytes exceeds the {maxFileSizeBytes} byte limit.")
+                };
+            }
+
+            return new(filePath, File.ReadAllText(filePath), kind);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new(filePath, string.Empty, kind)
+            {
+                LoadFailure = new(Severity.Low, $"Could not read '{filePath}': {ex.GetType().Name}: {ex.Message}")
+            };
+        }
     }
 }
 

@@ -104,7 +104,8 @@ public static class ScanRunner
         }
 
         var engine = new RuleEngine(rules);
-        var report = engine.Scan(files.Select(ScanTarget.FromFile));
+        var maxFileSizeBytes = new SkillGuardOptions().MaxFileSizeBytes;
+        var report = engine.Scan(files.Select(file => ScanTarget.Load(file, maxFileSizeBytes)));
 
         IReporter reporter = normalizedFormat switch
         {
