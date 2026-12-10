@@ -1,5 +1,6 @@
 using SkillGuard.Cli;
 using SkillGuard.Core;
+using System.Text.Json;
 using SkillGuard.Rules;
 using Xunit;
 
@@ -155,7 +156,46 @@ public class ScanRunnerTests
         }
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCliAsync(string path, string format, string? outputPath, string failOn)
+    [Fact]
+    public async Task RunAsync_JsonFormatWithFix_StdoutIsValidJson()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "SKILL.md"), DangerousCommand);
+
+            var (_, stdout, stderr) = await RunCliAsync(directory, "json", null, "never", showFixes: true);
+
+            using var document = JsonDocument.Parse(stdout);
+            Assert.Contains("Suggested fixes:", stderr);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_SarifFormatWithFix_StdoutIsValidJson()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "SKILL.md"), DangerousCommand);
+
+            var (_, stdout, stderr) = await RunCliAsync(directory, "sarif", null, "never", showFixes: true);
+
+            using var document = JsonDocument.Parse(stdout);
+            Assert.Equal("2.1.0", document.RootElement.GetProperty("version").GetString());
+            Assert.Contains("Suggested fixes:", stderr);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCliAsync(string path, string format, string? outputPath, string failOn, bool showFixes = false)
     {
         var originalOut = Console.Out;
         var originalError = Console.Error;
@@ -165,7 +205,7 @@ public class ScanRunnerTests
         Console.SetError(stderr);
         try
         {
-            var exitCode = await ScanRunner.RunAsync(path, format, outputPath, failOn, [], [], noColor: true);
+            var exitCode = await ScanRunner.RunAsync(path, format, outputPath, failOn, [], [], noColor: true, showFixes: showFixes);
             return (exitCode, stdout.ToString(), stderr.ToString());
         }
         finally

@@ -26,7 +26,7 @@ public static class ScanRunner
     /// <param name="disabledRules">Rule IDs to skip.</param>
     /// <param name="allowedHosts">Hosts exempt from network egress findings.</param>
     /// <param name="noColor">Disables ANSI colors in console output.</param>
-    /// <param name="showFixes">Includes suggested fixes in the output.</param>
+    /// <param name="showFixes">Appends suggested fixes after the report: to stdout for <c>console</c>, to stderr for <c>json</c> and <c>sarif</c> so the document on stdout stays parseable.</param>
     /// <param name="diffRange">Git diff range; when set, only files changed in that range are scanned.</param>
     /// <param name="credentialFilePatterns">Extra glob patterns for credential files.</param>
     /// <param name="cancellationToken">Token that cancels report writing.</param>
@@ -121,10 +121,14 @@ public static class ScanRunner
         {
             await using var writer = new StreamWriter(outputPath);
             await reporter.ReportAsync(report, writer, cancellationToken);
-            Console.WriteLine($"Report written to {outputPath}");
+            Console.Error.WriteLine($"Report written to {outputPath}");
         }
 
-        if (showFixes && report.HasFindings) WriteFixes(report, rules, Console.Out);
+        if (showFixes && report.HasFindings)
+        {
+            // json/sarif own stdout as a machine-readable document, so the plain-text fixes go to stderr.
+            WriteFixes(report, rules, normalizedFormat == FormatConsole ? Console.Out : Console.Error);
+        }
 
         return threshold is { } value && report.CountAtOrAbove(value) > 0 ? ExitFailure : ExitSuccess;
     }
