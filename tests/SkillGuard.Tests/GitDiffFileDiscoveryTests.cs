@@ -249,6 +249,152 @@ public class GitDiffFileDiscoveryTests
         }
     }
 
+    [Fact]
+    public void Discover_ChangeUnderSubdirectory_ScansFilesFromThatDirectory()
+    {
+        // git prints paths relative to the repository root; a subdirectory scan must still resolve them,
+        // and changes outside the scanned directory must be left out.
+        var repository = CreateRepositoryWithTwoCommits(
+            baseFiles: new Dictionary<string, string>
+            {
+                ["docs/guide.md"] = "# Guide\n",
+                ["docs/nested/deep.md"] = "# Deep\n",
+                ["other/outside.md"] = "# Outside\n"
+            },
+            changedFiles: new Dictionary<string, string>
+            {
+                ["docs/guide.md"] = "# Guide v2\n",
+                ["docs/nested/deep.md"] = "# Deep v2\n",
+                ["other/outside.md"] = "# Outside v2\n"
+            });
+        try
+        {
+            var discovery = new GitDiffFileDiscovery("HEAD~1...HEAD", Path.Combine(repository, "docs"));
+
+            var found = discovery.Discover(repository).ToList();
+
+            Assert.Equal(
+                new[]
+                {
+                    Path.GetFullPath(Path.Combine(repository, "docs", "guide.md")),
+                    Path.GetFullPath(Path.Combine(repository, "docs", "nested", "deep.md"))
+                }.Order(),
+                found.Order());
+        }
+        finally
+        {
+            DeleteDirectory(repository);
+        }
+    }
+
+    [Fact]
+    public void Discover_NonAsciiFileName_IsScanned()
+    {
+        // Without -z, git quotes the path as "caf\303\251.md" and the file would not be found.
+        var fileName = "café.md";
+        var repository = CreateRepositoryWithTwoCommits(
+            baseFiles: new Dictionary<string, string> { [fileName] = "# Cafe\n" },
+            changedFiles: new Dictionary<string, string> { [fileName] = "# Cafe v2\n" });
+        try
+        {
+            var discovery = new GitDiffFileDiscovery("HEAD~1...HEAD", repository);
+
+            var found = discovery.Discover(repository).ToList();
+
+            Assert.Equal(new[] { Path.GetFullPath(Path.Combine(repository, fileName)) }, found);
+        }
+        finally
+        {
+            DeleteDirectory(repository);
+        }
+    }
+
+    [Fact]
+    public void Discover_DeletedFile_IsNotScanned()
+    {
+        var repository = CreateRepositoryWithTwoCommits(
+            baseFiles: new Dictionary<string, string>
+            {
+                ["docs/gone.md"] = "# Gone\n",
+                ["docs/keep.md"] = "# Keep\n"
+            },
+            changedFiles: new Dictionary<string, string> { ["docs/keep.md"] = "# Keep v2\n" },
+            deletedFiles: ["docs/gone.md"]);
+        try
+        {
+            var discovery = new GitDiffFileDiscovery("HEAD~1...HEAD", repository);
+
+            var found = discovery.Discover(repository).ToList();
+
+            Assert.Equal(new[] { Path.GetFullPath(Path.Combine(repository, "docs", "keep.md")) }, found);
+        }
+        finally
+        {
+            DeleteDirectory(repository);
+        }
+    }
+
+    /// <summary>
+    /// Creates a temp repository with a base commit containing <paramref name="baseFiles"/> and a second commit
+    /// that writes <paramref name="changedFiles"/> and deletes <paramref name="deletedFiles"/>.
+    /// </summary>
+    private static string CreateRepositoryWithTwoCommits(
+        IReadOnlyDictionary<string, string> baseFiles,
+        IReadOnlyDictionary<string, string> changedFiles,
+        string[]? deletedFiles = null)
+    {
+        var repository = CreateTempDirectory();
+        RunGitOrFail(repository, "init --quiet");
+        RunGitOrFail(repository, "config user.name skill-guard-tests");
+        RunGitOrFail(repository, "config user.email skill-guard-tests@example.invalid");
+        RunGitOrFail(repository, "config commit.gpgsign false");
+
+        foreach (var (path, content) in baseFiles)
+        {
+            WriteFile(repository, path, content);
+        }
+
+        RunGitOrFail(repository, "add -A");
+        RunGitOrFail(repository, "commit --quiet -m base");
+
+        foreach (var (path, content) in changedFiles)
+        {
+            WriteFile(repository, path, content);
+        }
+
+        foreach (var path in deletedFiles ?? [])
+        {
+            File.Delete(Path.Combine(repository, path));
+        }
+
+        RunGitOrFail(repository, "add -A");
+        RunGitOrFail(repository, "commit --quiet -m change");
+
+        return repository;
+    }
+
+    private static void WriteFile(string root, string relativePath, string content)
+    {
+        var fullPath = Path.Combine(root, relativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        File.WriteAllText(fullPath, content);
+    }
+
+    private static void RunGitOrFail(string directory, string arguments)
+    {
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = "git",
+            Arguments = arguments,
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        }) ?? throw new InvalidOperationException($"Failed to start git {arguments}.");
+
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"git {arguments} exited with {process.ExitCode}.");
+    }
+
     private static void RunGitInit(string directory)
     {
         using var process = Process.Start(new ProcessStartInfo

@@ -149,7 +149,10 @@ public sealed class GitDiffFileDiscovery : IFileDiscovery
     /// <returns>The file paths changed in the diff range, as reported by git.</returns>
     private string[] GetChangedFilesFromGitDiff()
     {
-        var arguments = $"diff --name-only {_diffRange}";
+        // --relative: paths are relative to _basePath (git's cwd) and changes outside it are excluded.
+        // -z: NUL-terminated, unquoted paths, so non-ASCII or special characters are not escaped.
+        // --diff-filter=d: deleted files are not scan candidates.
+        var arguments = $"diff --name-only -z --relative --diff-filter=d {_diffRange}";
         var result = RunGit(arguments);
 
         DiagnosticSink?.Invoke($"skill-guard[git-diff]: exit-code={result.ExitCode}");
@@ -173,10 +176,7 @@ public sealed class GitDiffFileDiscovery : IFileDiscovery
         }
 
         var changedFiles = result.StandardOutput
-            .Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => line.Trim())
-            .Where(line => !string.IsNullOrWhiteSpace(line))
-            .ToArray();
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
         DiagnosticSink?.Invoke($"skill-guard[git-diff]: changed-files={changedFiles.Length}");
         return changedFiles;
