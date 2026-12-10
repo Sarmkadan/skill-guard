@@ -113,13 +113,13 @@ public static class ScanRunner
             Console.WriteLine($"Report written to {outputPath}");
         }
 
-        if (showFixes && report.HasFindings) WriteFixes(report, Console.Out);
+        if (showFixes && report.HasFindings) WriteFixes(report, rules, Console.Out);
 
         var threshold = ParseThreshold(failOn);
         return threshold is { } value && report.CountAtOrAbove(value) > 0 ? ExitFailure : ExitSuccess;
     }
 
-    private static void WriteFixes(ScanReport report, TextWriter output)
+    private static void WriteFixes(ScanReport report, IReadOnlyList<IScanRule> rules, TextWriter output)
     {
         output.WriteLine();
         output.WriteLine("Suggested fixes:");
@@ -129,7 +129,7 @@ public static class ScanRunner
             foreach (var finding in group)
             {
                 output.WriteLine($" {finding.Location.PositionLabel} {finding.RuleId} {finding.Message}");
-                output.WriteLine($" fix: {FixSuggester.Suggest(finding)}");
+                output.WriteLine($" fix: {FixSuggester.Suggest(finding, rules)}");
             }
             output.WriteLine();
         }

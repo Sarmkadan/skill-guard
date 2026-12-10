@@ -11,7 +11,7 @@ namespace SkillGuard.Core;
 /// </para>
 /// <list type="number">
 /// <item><description>The <see cref="Finding.Fix"/> attached to the finding (for example via <see cref="WithFix"/> or <see cref="WithSimpleReplacement"/>). Its <see cref="Fix.Description"/> is returned.</description></item>
-/// <item><description>A rule-specific fix obtained from the rule identified by <see cref="Finding.RuleId"/>, if that rule implements <see cref="ISuggestsFix"/>. Rule IDs are of the form <c>SGnnn</c>; the rule type is looked up by name (for example <c>SG003</c> resolves to <c>SkillGuard.Rules.DangerousShellRule</c>, which implements <see cref="ISuggestsFix"/>).</description></item>
+/// <item><description>A rule-specific fix obtained from the rule in the supplied rule list whose <see cref="IScanRule.Id"/> equals <see cref="Finding.RuleId"/>, if that rule implements <see cref="ISuggestsFix"/>.</description></item>
 /// <item><description>A category-based suggestion keyed on <see cref="Finding.Category"/>. This is the path used by the rules that do not implement <see cref="ISuggestsFix"/>, such as the prompt-injection (SG001) and credential-exfiltration (SG002) rules.</description></item>
 /// <item><description>The finding's <see cref="Finding.Remediation"/> text for unrecognised categories, or a generic manual-review message if none is set.</description></item>
 /// </list>
@@ -41,10 +41,11 @@ public static class FixSuggester
     /// </summary>
     /// <remarks>
     /// The suggestion is selected as described on <see cref="FixSuggester"/>: an attached <see cref="Fix"/> first,
-    /// then the rule identified by <see cref="Finding.RuleId"/> (SG001 to SG013) when it implements <see cref="ISuggestsFix"/>,
+    /// then the rule in <paramref name="rules"/> whose ID matches <see cref="Finding.RuleId"/> when it implements <see cref="ISuggestsFix"/>,
     /// then a fallback keyed on <see cref="Finding.Category"/>. The method never modifies the finding or any scanned file.
     /// </remarks>
     /// <param name="finding">The finding to describe a remediation for. Must not be null.</param>
+    /// <param name="rules">The rules that produced the findings, typically <c>RuleCatalog.CreateDefaultRules()</c> after filtering. Null, or a list without a matching rule ID, skips the rule-specific step.</param>
     /// <returns>A non-empty suggestion string. Falls back to a generic message when no specific guidance is available.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="finding"/> is null.</exception>
     /// <example>
@@ -57,7 +58,7 @@ public static class FixSuggester
     /// // advice: "Delete the override/concealment directive. ..."
     /// </code>
     /// </example>
-    public static string Suggest(Finding finding)
+    public static string Suggest(Finding finding, IEnumerable<IScanRule>? rules = null)
     {
         ArgumentNullException.ThrowIfNull(finding);
 
@@ -70,7 +71,7 @@ public static class FixSuggester
         }
 
         // Try to get a fix from the rule that produced this finding
-        var ruleFix = TryGetRuleFix(finding);
+        var ruleFix = TryGetRuleFix(finding, rules);
         if (ruleFix != null)
         {
             return string.IsNullOrEmpty(ruleFix.Description)
@@ -181,66 +182,14 @@ public static class FixSuggester
     }
 
     /// <summary>
-    /// Attempts to get a fix from the rule that produced the finding.
-    /// Rules implementing <see cref="ISuggestsFix"/> can provide dynamic fix suggestions.
+    /// Asks the rule that produced the finding for a fix, if that rule implements <see cref="ISuggestsFix"/>.
     /// </summary>
-    /// <param name="finding">The finding to get a fix for</param>
-    /// <returns>A Fix object if available, null otherwise</returns>
-    private static Fix? TryGetRuleFix(Finding finding)
+    /// <param name="finding">The finding to get a fix for.</param>
+    /// <param name="rules">The candidate rules; the first one whose ID equals <see cref="Finding.RuleId"/> is used.</param>
+    /// <returns>The fix returned by the matching rule, or null when there is no matching rule or it does not implement <see cref="ISuggestsFix"/>.</returns>
+    private static Fix? TryGetRuleFix(Finding finding, IEnumerable<IScanRule>? rules)
     {
-        // Try to resolve the rule type from the RuleId
-        // Rule IDs are typically in format "SGXXX" where XXX is a number
-        if (string.IsNullOrEmpty(finding.RuleId) || !finding.RuleId.StartsWith("SG"))
-        {
-            return null;
-        }
-
-        // Map RuleId to the actual type name
-        // SG001 -> PromptInjectionRule, SG002 -> CredentialExfiltrationRule, etc.
-        var ruleTypeName = finding.RuleId switch
-        {
-            "SG001" => "SkillGuard.Rules.PromptInjectionRule",
-            "SG002" => "SkillGuard.Rules.CredentialExfiltrationRule",
-            "SG003" => "SkillGuard.Rules.DangerousShellRule",
-            "SG004" => "SkillGuard.Rules.NetworkEgressRule",
-            "SG005" => "SkillGuard.Rules.UnreviewedPayloadRule",
-            "SG006" => "SkillGuard.Rules.ObfuscatedPayloadRule",
-            "SG007" => "SkillGuard.Rules.DnsExfiltrationRule",
-            "SG008" => "SkillGuard.Rules.IndirectInjectionRule",
-            "SG009" => "SkillGuard.Rules.PrivilegeEscalationRule",
-            "SG010" => "SkillGuard.Rules.SandboxEscapeRule",
-            "SG011" => "SkillGuard.Rules.McpConfigRule",
-            "SG012" => "SkillGuard.Rules.McpManifestRule",
-            "SG013" => "SkillGuard.Rules.DecodedPayloadRule",
-            _ => $"SkillGuard.Rules.{finding.RuleId}Rule"
-        };
-
-        var ruleType = Type.GetType(ruleTypeName);
-
-        if (ruleType == null)
-        {
-            return null;
-        }
-
-        // Check if the rule implements ISuggestsFix
-        if (ruleType.GetInterface(typeof(ISuggestsFix).Name) != null)
-        {
-            try
-            {
-                // Create an instance and call SuggestFix
-                var ruleInstance = Activator.CreateInstance(ruleType);
-                if (ruleInstance is ISuggestsFix suggestsFix)
-                {
-                    return suggestsFix.SuggestFix(finding);
-                }
-            }
-            catch
-            {
-                // If we can't instantiate or call the method, just return null
-                return null;
-            }
-        }
-
-        return null;
+        var rule = rules?.FirstOrDefault(r => r.Id == finding.RuleId);
+        return rule is ISuggestsFix suggester ? suggester.SuggestFix(finding) : null;
     }
 }
