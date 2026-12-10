@@ -158,7 +158,7 @@ public sealed record Fix(
 
 public sealed record ScanTarget(string FilePath, string Content, SkillFileKind Kind)
 {
-    public string[] Lines { get; } = Content.Split('\n');
+    public string[] Lines { get; } = [.. Content.Split('\n').Select(static line => line.EndsWith('\r') ? line[..^1] : line)];
     public static ScanTarget FromFile(string filePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
