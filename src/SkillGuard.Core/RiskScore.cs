@@ -107,12 +107,40 @@ public sealed class RiskScore : IEquatable<RiskScore>
         if (ReferenceEquals(this, other)) return true;
         return Points == other.Points &&
                Grade == other.Grade &&
-               EqualityComparer<IReadOnlyDictionary<Severity, int>>.Default.Equals(Counts, other.Counts);
+               CountsEqual(Counts, other.Counts);
     }
 
     public override bool Equals(object? obj) => Equals(obj as RiskScore);
 
-    public override int GetHashCode() => HashCode.Combine(Points, Grade, Counts);
+    public override int GetHashCode()
+    {
+        // Sum per-entry hashes so the result does not depend on enumeration order,
+        // and skip zero counts so a missing key hashes the same as a zero count.
+        var countsHash = 0;
+        if (Counts is not null)
+        {
+            foreach (var (severity, count) in Counts)
+            {
+                if (count != 0)
+                {
+                    unchecked { countsHash += HashCode.Combine(severity, count); }
+                }
+            }
+        }
+        return HashCode.Combine(Points, Grade, countsHash);
+    }
+
+    // Compares by content: order-independent, and a missing key equals a zero count.
+    private static bool CountsEqual(IReadOnlyDictionary<Severity, int>? left, IReadOnlyDictionary<Severity, int>? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null) return false;
+        foreach (var severity in left.Keys.Union(right.Keys))
+        {
+            if (left.GetValueOrDefault(severity) != right.GetValueOrDefault(severity)) return false;
+        }
+        return true;
+    }
 
     public static bool operator ==(RiskScore? left, RiskScore? right) => Equals(left, right);
 

@@ -451,4 +451,63 @@ public class RiskScoreTests
         Assert.Contains("no findings", score1.Summary());
         Assert.Contains("no findings", score2.Summary());
     }
+
+    /// <summary>
+    /// Test: Two From() calls on the same report produce equal scores with the same hash code
+    /// </summary>
+    [Fact]
+    public void From_CalledTwiceOnSameReport_ProducesEqualScoresWithSameHashCode()
+    {
+        var report = Report(Severity.Critical, Severity.High, Severity.Low);
+
+        var first = RiskScore.From(report);
+        var second = RiskScore.From(report);
+
+        Assert.Equal(first, second);
+        Assert.True(first.Equals(second));
+        Assert.True(first == second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
+    }
+
+    /// <summary>
+    /// Test: Counts equality ignores dictionary insertion order
+    /// </summary>
+    [Fact]
+    public void Equals_IgnoresCountsInsertionOrder()
+    {
+        var ascending = new Dictionary<Severity, int> { { Severity.Low, 2 }, { Severity.High, 1 } };
+        var descending = new Dictionary<Severity, int> { { Severity.High, 1 }, { Severity.Low, 2 } };
+
+        var a = new RiskScore(17, 'D', ascending);
+        var b = new RiskScore(17, 'D', descending);
+
+        Assert.Equal(a, b);
+        Assert.Equal(a.GetHashCode(), b.GetHashCode());
+    }
+
+    /// <summary>
+    /// Test: A missing severity key is equal to a zero count, for both Equals and GetHashCode
+    /// </summary>
+    [Fact]
+    public void Equals_TreatsMissingKeyAsZeroCount()
+    {
+        var withZero = new RiskScore(0, 'A', new Dictionary<Severity, int> { { Severity.Critical, 0 } });
+        var withoutKey = new RiskScore(0, 'A', new Dictionary<Severity, int>());
+
+        Assert.Equal(withZero, withoutKey);
+        Assert.Equal(withZero.GetHashCode(), withoutKey.GetHashCode());
+    }
+
+    /// <summary>
+    /// Test: Scores with the same points and grade but different severity counts are not equal
+    /// </summary>
+    [Fact]
+    public void Equals_DifferentCounts_AreNotEqual()
+    {
+        var lows = new RiskScore(5, 'B', new Dictionary<Severity, int> { { Severity.Low, 5 } });
+        var medium = new RiskScore(5, 'B', new Dictionary<Severity, int> { { Severity.Medium, 1 } });
+
+        Assert.NotEqual(lows, medium);
+        Assert.False(lows == medium);
+    }
 }
