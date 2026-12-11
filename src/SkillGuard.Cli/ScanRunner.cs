@@ -15,6 +15,7 @@ public static class ScanRunner
     private const int ExitSuccess = 0;
     private const int ExitFailure = 1;
     private const int ExitUsageError = 2;
+    private const int ExitScanError = 3;
 
     /// <summary>
     /// Discovers and scans the target path, then writes the report in the requested format.
@@ -131,7 +132,13 @@ public static class ScanRunner
             WriteFixes(report, rules, normalizedFormat == FormatConsole ? Console.Out : Console.Error);
         }
 
-        return threshold is { } value && report.CountAtOrAbove(value) > 0 ? ExitFailure : ExitSuccess;
+        // Findings take precedence; a scan error still fails the run even when --fail-on is never, so an unreadable or crashed file cannot pass CI silently.
+        if (threshold is { } value && report.CountAtOrAbove(value) > 0)
+        {
+            return ExitFailure;
+        }
+
+        return report.HasErrors ? ExitScanError : ExitSuccess;
     }
 
     private static void WriteFixes(ScanReport report, IReadOnlyList<IScanRule> rules, TextWriter output)

@@ -150,6 +150,15 @@ public sealed class ConsoleReporter : IReporter, IConsoleReporter, IEquatable<Co
             yield return string.Create(CultureInfo.InvariantCulture, $"{hidden} finding(s) below {SeverityLabel(_minimumSeverity)} hidden");
         }
 
+        if (report.HasErrors)
+        {
+            yield return string.Create(CultureInfo.InvariantCulture, $"{report.Errors.Count} scan error(s): these files were not fully scanned");
+            foreach (var error in report.Errors)
+            {
+                yield return SanitizeForTerminal($" {error.FilePath}: {error.Message}");
+            }
+        }
+
         yield return string.Create(CultureInfo.InvariantCulture, $"{report.FilesScanned} file(s) scanned, {report.RulesExecuted} rule(s), {report.Findings.Count} finding(s) in {report.Elapsed.TotalMilliseconds:F0} ms");
         yield return SanitizeForTerminal(RiskScore.From(report).Summary());
     }

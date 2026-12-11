@@ -109,6 +109,22 @@ public sealed class SarifReporter : IReporter, ISarifReporter, IEquatable<SarifR
                         }
                     },
                     results,
+                    invocations = new[]
+                    {
+                        new
+                        {
+                            executionSuccessful = !report.HasErrors,
+                            toolExecutionNotifications = report.Errors.Select(e => new
+                            {
+                                level = "error",
+                                message = new { text = e.Message },
+                                locations = new[]
+                                {
+                                    new { physicalLocation = new { artifactLocation = new { uri = e.FilePath.Replace('\\', '/') } } }
+                                }
+                            }).ToArray()
+                        }
+                    },
                     properties = new { riskScore = score.Points, riskGrade = score.Grade.ToString() }
                 }
             }

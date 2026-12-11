@@ -49,7 +49,7 @@ Running `skill-guard scan .` from the directory that contains `.claude/` prints 
 risk 45 (grade F) - 1 critical, 1 medium
 ```
 
-Exit codes: `0` when nothing reaches `--fail-on` (default `high`), `1` when a finding does, `2` for a usage error such as an unknown `--format`.
+Exit codes: `0` when nothing reaches `--fail-on` (default `high`) and every file was scanned, `1` when a finding reaches `--fail-on`, `2` for a usage error such as an unknown `--format`, `3` when a file could not be read or a rule failed (`--fail-on never` does not suppress this).
 
 ## Quickstart
 

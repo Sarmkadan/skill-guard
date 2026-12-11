@@ -181,7 +181,7 @@ public sealed record ScanTarget(string FilePath, string Content, SkillFileKind K
     }
 
     /// <summary>
-    /// Loads a file for scanning without throwing for I/O problems, so one bad file cannot abort a scan.
+    /// Loads a file for scanning without throwing for any failure to read it, so one bad file cannot abort a scan.
     /// </summary>
     /// <param name="filePath">The path of the file to load.</param>
     /// <param name="maxFileSizeBytes">Files longer than this many bytes are not read. Must be greater than zero.</param>
@@ -210,7 +210,7 @@ public sealed record ScanTarget(string FilePath, string Content, SkillFileKind K
 
             return new(filePath, File.ReadAllText(filePath), kind);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
             return new(filePath, string.Empty, kind)
             {
@@ -231,12 +231,28 @@ public enum SkillFileKind
     Other
 }
 
+/// <summary>
+/// Describes a file that was not fully scanned. Errors are reported separately from findings and make the scan exit
+/// with a code distinct from a finding-threshold failure.
+/// </summary>
+/// <param name="FilePath">The file that was not fully scanned.</param>
+/// <param name="RuleId">The rule that threw on <paramref name="FilePath"/>, or <c>null</c> when the file could not be loaded.</param>
+/// <param name="Message">What failed. Results for the file are incomplete or missing.</param>
+public sealed record ScanError(string FilePath, string? RuleId, string Message);
+
 public sealed record ScanReport(
     IReadOnlyList<Finding> Findings,
     int FilesScanned,
     int RulesExecuted,
     TimeSpan Elapsed)
 {
+    /// <summary>
+    /// Gets the files that could not be loaded and the rule failures that occurred during the scan, in scan order.
+    /// Policy skips such as files over the size limit are not errors. Empty when every file was scanned completely.
+    /// </summary>
+    public IReadOnlyList<ScanError> Errors { get; init; } = [];
+
+    public bool HasErrors => Errors.Count > 0;
     public bool HasFindings => Findings.Count > 0;
     public Severity MaxSeverity => Findings.Count == 0 ? Severity.Note : Findings.Max(f => f.Severity);
     public int CountAtOrAbove(Severity threshold) => Findings.Count(f => f.Severity >= threshold);

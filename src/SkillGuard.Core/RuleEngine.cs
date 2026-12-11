@@ -23,6 +23,7 @@ public sealed class RuleEngine(IReadOnlyList<IScanRule> rules) : IScanner, IRule
         ArgumentNullException.ThrowIfNull(targets);
         var stopwatch = Stopwatch.StartNew();
         var findings = new List<Finding>();
+        var errors = new List<ScanError>();
         var fileCount = 0;
         foreach (var target in targets)
         {
@@ -30,6 +31,9 @@ public sealed class RuleEngine(IReadOnlyList<IScanRule> rules) : IScanner, IRule
             if (target.LoadFailure is { } failure)
             {
                 findings.Add(LoadFailureFinding(target, failure));
+                // Note-level failures are policy skips (e.g. over the size limit), not scan errors.
+                if (failure.Severity > Severity.Note)
+                    errors.Add(new(target.FilePath, null, failure.Message));
                 continue;
             }
 
@@ -47,6 +51,7 @@ public sealed class RuleEngine(IReadOnlyList<IScanRule> rules) : IScanner, IRule
                 catch (Exception ex)
                 {
                     findings.Add(RuleFailureFinding(rule, target, ex));
+                    errors.Add(new(target.FilePath, rule.Id, RuleFailureMessage(rule, target, ex)));
                 }
             }
         }
@@ -56,7 +61,7 @@ public sealed class RuleEngine(IReadOnlyList<IScanRule> rules) : IScanner, IRule
             .ThenBy(f => f.Location.FilePath, StringComparer.Ordinal)
             .ThenBy(f => f.Location.Line)
             .ToList();
-        return new ScanReport(ordered, fileCount, Rules.Count, stopwatch.Elapsed);
+        return new ScanReport(ordered, fileCount, Rules.Count, stopwatch.Elapsed) { Errors = errors };
     }
 
     private static Finding LoadFailureFinding(ScanTarget target, ScanTargetLoadFailure failure) =>
@@ -68,9 +73,12 @@ public sealed class RuleEngine(IReadOnlyList<IScanRule> rules) : IScanner, IRule
 
     private static Finding RuleFailureFinding(IScanRule rule, ScanTarget target, Exception ex) =>
         new(ScanErrorRuleId, ScanErrorRuleName, Severity.Low, FindingCategory.ScanError,
-            $"Rule {rule.Id} ({rule.Name}) failed on '{target.FilePath}' with {ex.GetType().Name}: {ex.Message}. Its results for this file are incomplete.",
+            RuleFailureMessage(rule, target, ex),
             SourceLocation.At(target.FilePath, 1, 1, 1), string.Empty)
         {
             Remediation = "This is a scanner fault, not a finding in the file. Report it with the rule id and file type."
         };
+
+    private static string RuleFailureMessage(IScanRule rule, ScanTarget target, Exception ex) =>
+        $"Rule {rule.Id} ({rule.Name}) failed on '{target.FilePath}' with {ex.GetType().Name}: {ex.Message}. Its results for this file are incomplete.";
 }
